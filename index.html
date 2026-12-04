@@ -35,7 +35,7 @@ details summary{cursor:pointer;list-style:none}details summary::-webkit-details-
 <div class="kpi"><span>同期 v4.1 最大回撤</span><b id="ftv41dd">-</b></div>
 <div class="kpi"><span>杠杆（对照 / v4.1）</span><b id="ftlev">-</b></div>
 <div class="kpi"><span>最低下单量跳过</span><b id="ftskip">-</b></div>
-</div><div class="tw" id="ftpos" style="margin-top:8px"></div><div class="tw" id="fttrd" style="margin-top:8px"></div></div>
+</div><div class="note" id="ftrecon" style="margin-top:8px"></div><div class="tw" id="ftpos" style="margin-top:8px"></div><div class="tw" id="fttrd" style="margin-top:8px"></div></div>
 <div class="card"><h2>权益曲线（近 7 天）</h2><div id="chart"></div></div>
 <div class="card"><h2>当前持仓</h2><div class="tw" id="pos"></div></div>
 <div class="card"><h2>各币信号</h2><div class="note">交易只按 v4.1 规则执行；均线方向、预警、资讯仅供参考，不影响开平仓</div><div class="tw" id="sig"></div><div class="note" id="sigfoot" style="margin:6px 0 0"></div></div>
@@ -81,18 +81,40 @@ async function load(){
   const am=Math.round(age/60);$('hb').innerHTML=age>900?`<span class="badge stale">${am} 分钟前 · 异常</span>`:`<span class="up">${age<90?Math.round(age)+' 秒前':am+' 分钟前'}</span>`;
   const r=d.rules||{};$('rules').textContent=`固定 ${r.lever||5} 倍逐仓 · 每笔保证金 ≤${(r.margin_pct_per_trade||.1)*100}% 权益 · 最多 ${r.max_positions||3} 个持仓 · 交易所保护止损（开仓价反向 8%，只为停机兜底）${st.kill_switch_STOP?' · ⛔ 已暂停开新仓':''}`;
   $('sub').textContent=`策略 ${st.strategy||''} · 数据更新 ${t(new Date(d.generated_epoch*1000+4*3600e3).toISOString())}（${Math.round(Date.now()/1000-d.generated_epoch)} 秒前）`;
-  const F=d.freqtrade||{};if(F.status==='ok'){const la=F.log_age_s;$('ftst').textContent=la!=null&&la<1500?'实盘 运行中':'日志 '+Math.round((la||0)/60)+' 分钟未更新';$('ftst').className='badge '+(la!=null&&la<1500?'live':'stale');
-   $('ftsub').textContent=`子账户 ${F.label||''} · 策略 ${F.strategy||''} · 比较区间自 ${t(F.compare_since_dubai||'2026-11-22 14:00')}（北京）· 每仓约 10% 权益、最多 2 仓 · 起点 ${t(F.start_time_dubai)}（北京，${num(F.start_equity)}U）· 权益=起始+已实现+浮盈亏（估算）；因最低下单量跳过的开仓单独计数，不计入收益率`;
+  const F=d.freqtrade||{};const signed=(x,d=3)=>{if(x==null||x===''||isNaN(+x))return'-';x=+x;return `<span class="${cls(x)}">${x>0?'+':''}${num(x,d)}</span>`};
+  const ftAmt=(p)=>{const a=p.amount,o=p.amount_open,cs=+p.contract_size||0,unit=p.amount_unit||'币';
+    if(a==null&&o==null)return'-';
+    let s=(o!=null&&+o!==+a)?`${num(a,4)} / 开仓 ${num(o,4)} ${unit}`:`${num(a??o,4)} ${unit}`;
+    if(cs>0&&a!=null)s+=`（${num((+a)/cs,4)} 张，1张=${num(cs,cs>=1?0:4)}${coin(p.instId||p.pair||'')}）`;
+    return s};
+  if(F.status==='ok'){const la=F.log_age_s;$('ftst').textContent=la!=null&&la<1500?'实盘 运行中':'日志 '+Math.round((la||0)/60)+' 分钟未更新';$('ftst').className='badge '+(la!=null&&la<1500?'live':'stale');
+   const closedRows=F.closed||[];
+   const closedSum=closedRows.reduce((a,x)=>a+(+x.close_profit_abs||0),0);
+   const realizedClosed=F.realized_closed!=null?+F.realized_closed:closedSum;
+   const realizedOpen=F.realized_open!=null?+F.realized_open:((F.realized!=null?+F.realized:0)-closedSum);
+   const uplFt=F.upl==null?0:+F.upl;
+   const totalPnl=(F.realized!=null?+F.realized:(realizedClosed+realizedOpen))+uplFt;
+   $('ftsub').textContent=`子账户 ${F.label||''} · 策略 ${F.strategy||''} · 比较区间自 ${t(F.compare_since_dubai||'2026-11-22 14:00')}（北京）· 每仓约 10% 权益、最多 2 仓 · 起点 ${t(F.start_time_dubai)}（北京，${num(F.start_equity)}U）· 权益=起始+已全平+持仓已实现（部分止盈/资金费）+浮盈亏（估算）；持仓数量为币数（不是张）；因最低下单量跳过的开仓单独计数，不计入收益率`;
    $('fteq').textContent=num(F.equity_est,2);const pc=x=>x==null?'-':`<span class="${cls(x)}">${x>0?'+':''}${num(x,2)}%</span>`;
-   $('ftpnl').innerHTML=pc(F.pnl_pct)+` <small class="mut">${F.realized+F.upl>0?'+':''}${num(F.realized+F.upl,3)}U</small>`;$('ftv41').innerHTML=pc(F.v41_pnl_pct)+` <small class="mut">起 ${num(F.v41_start_equity,1)}U</small>`;
+   $('ftpnl').innerHTML=pc(F.pnl_pct)+` <small class="mut">${totalPnl>0?'+':''}${num(totalPnl,3)}U</small>`;$('ftv41').innerHTML=pc(F.v41_pnl_pct)+` <small class="mut">起 ${num(F.v41_start_equity,1)}U</small>`;
    $('ftcnt').textContent=`${F.closed_count} / ${F.wins}`;
+   const bits=[`已全平 ${closedRows.length} 笔 ${signed(realizedClosed,4)}`];
+   if(Math.abs(realizedOpen)>5e-5) bits.push(`持仓已实现（部分止盈等） ${signed(realizedOpen,4)}`);
+   bits.push(`浮盈 ${signed(uplFt,4)}`);
+   $('ftrecon').innerHTML='对账：'+bits.join(' + ')+` = 累计 ${signed(totalPnl,4)}U；估算权益 ${num(F.equity_est,4)} = 起始 ${num(F.start_equity,2)} + 累计 ${signed(totalPnl,4)}`;
    const dd=x=>x==null||x===''?'-':`<span class="${+x>0?'dn':''}">${num(x,2)}%</span>`;
    $('ftdd').innerHTML=dd(F.max_dd_pct);$('ftv41dd').innerHTML=dd(F.v41_max_dd_pct);
    $('ftlev').textContent=`${F.leverage||5}x / ${F.v41_leverage||5}x`;
    const sk=+F.min_order_skip_count||0;$('ftskip').innerHTML=sk?`<span class="dn">${sk}</span> <small class="mut">不计入收益率</small>`:'0';
-   $('ftpos').innerHTML=table(['持仓','方向','数量','开仓价','标记价','浮盈亏','保证金','占权益','止损','强平价'],(F.positions||[]).map(p=>[coin(p.instId),side(p.side),num(p.amount,4),px(p.open_rate),px(p.mark),`<span class="${cls(p.upl)}">${num(p.upl,4)}</span>`,num(p.margin,3),p.margin_pct_of_equity==null?'-':num(p.margin_pct_of_equity,2)+'%',px(p.stop),px(p.liq)]));
-   $('fttrd').innerHTML=(F.closed||[]).length?table(['平仓时间','币种','方向','开','平','盈亏','占权益','原因'],F.closed.slice().reverse().map(x=>[x.close_date?t(new Date(Date.parse(String(x.close_date).replace(' ','T')+'Z')+4*3600e3).toISOString()):'-',esc(String(x.pair).split('/')[0]),x.is_short?'<span class="dn">空</span>':'<span class="up">多</span>',px(x.open_rate),px(x.close_rate),`<span class="${cls(x.close_profit_abs)}">${num(x.close_profit_abs,4)}</span>`,x.margin_pct_of_equity==null?'-':num(x.margin_pct_of_equity,2)+'%',esc(x.exit_reason)])):'';
-  }else{$('ftst').textContent=F.status?'读取失败':'未接入';$('ftst').className='badge stale'}
+   const pos=F.positions||[];$('ftpos').innerHTML=pos.length?table(['持仓','方向','数量（币）','开仓价','标记价','浮盈亏','保证金','占权益','止损','强平价'],pos.map(p=>[coin(p.instId),side(p.side),ftAmt(p),px(p.open_rate),px(p.mark),`<span class="${cls(p.upl)}">${num(p.upl,4)}</span>`,num(p.margin,3),p.margin_pct_of_equity==null?'-':num(p.margin_pct_of_equity,2)+'%',px(p.stop),px(p.liq)])):'';
+   const reason=x=>{let r=esc(x.exit_reason||'');const legs=x.legs||x.exits||[];if(legs.length)r+=(r?'；':'')+'含 '+legs.map(l=>`${esc(l.tag||l.exit_reason||'部分平')} ${num(l.amount,4)}@${px(l.price||l.close_rate)}`).join('、');return r};
+   const qty=x=>{if(x.amount==null&&x.amount_open==null)return'—';if(x.amount_open!=null&&x.amount!=null&&+x.amount_open!==+x.amount)return `${num(x.amount,4)} / 开仓 ${num(x.amount_open,4)}`;return num(x.amount??x.amount_open,4)};
+   const hasAmt=closedRows.some(x=>x.amount!=null||x.amount_open!=null);
+   const tdt=x=>x.close_date?t(String(x.close_date).replace(' ','T')+'Z'):'-';
+   const base=x=>[tdt(x),esc(String(x.pair).split('/')[0]),x.is_short?'<span class="dn">空</span>':'<span class="up">多</span>'];
+   const rest=x=>[px(x.open_rate),px(x.close_rate),`<span class="${cls(x.close_profit_abs)}">${num(x.close_profit_abs,4)}</span>`,x.margin_pct_of_equity==null?'-':num(x.margin_pct_of_equity,2)+'%',reason(x)];
+   $('fttrd').innerHTML=closedRows.length?table(hasAmt?['平仓时间','币种','方向','数量（币）','开','平','盈亏','占权益','原因']:['平仓时间','币种','方向','开','平','盈亏','占权益','原因'],closedRows.slice().reverse().map(x=>hasAmt?base(x).concat([qty(x)],rest(x)):base(x).concat(rest(x)))):'';
+  }else{$('ftst').textContent=F.status?'读取失败':'未接入';$('ftst').className='badge stale';if($('ftrecon'))$('ftrecon').textContent='';}
   chart(d.equity||[],d.start_equity);
   $('pos').innerHTML=table(['币种','方向','张数','开仓价','标记价','浮盈亏','保证金','强平价','距强平','保护止损'],(d.positions||[]).map(p=>[coin(p.instId),side(p.side),num(Math.abs(p.pos),4),px(p.avgPx),px(p.markPx),`<span class="${cls(p.upl)}">${num(p.upl)} (${num((+p.uplRatio||0)*100,1)}%)</span>`,num(p.margin),px(p.liqPx),p.liq_distance_pct==null?'-':`<span class="${p.liq_distance_pct<8?'dn':''}">${num(p.liq_distance_pct,1)}%</span>`,p.stop_trigger?px(p.stop_trigger):'<span class="dn">无</span>']));
   const W_=d.warnings||{},WI=W_.items||{},wAge=W_.epoch?Math.round((Date.now()/1000-W_.epoch)/60):null,NT=d.news_tags||{};
